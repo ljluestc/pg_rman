@@ -74,6 +74,80 @@ Also, see the documentation for detailed usage:
 
 http://ossc-db.github.io/pg_rman/index.html
 
+Custom Restore Commands
+-----------------------
+
+pg_rman supports custom restore commands for WAL file restoration, enabling compressed archives, cloud storage integration, and custom processing pipelines.
+
+### Using Compressed WAL Archives
+
+If you compress WAL files during archiving, you can configure pg_rman to use a custom restore command:
+
+**1. Configure PostgreSQL to compress WAL files during archiving:**
+
+Edit `postgresql.conf`:
+````
+archive_mode = on
+archive_command = 'gzip -c < %p > /path/to/archive/%f.gz'
+````
+
+**2. Configure pg_rman to decompress during restore:**
+
+Edit `pg_rman.ini` in your backup directory:
+````
+RESTORE_COMMAND='gzip -dc %s/%%f > %%p'
+````
+
+Where:
+- `%s` - Will be replaced with your archive directory path
+- `%%f` - PostgreSQL placeholder for WAL filename (double %% for escaping)
+- `%%p` - PostgreSQL placeholder for target path (double %% for escaping)
+
+**3. Perform backup and restore as normal:**
+
+````
+$ pg_rman backup --backup-mode=full
+$ pg_rman validate
+$ pg_rman restore  # Will use custom restore_command
+````
+
+### Command-line Option
+
+You can also specify a custom restore command directly from the command line:
+
+````
+$ pg_rman restore --restore-command='gzip -dc %s/%%f > %%p'
+````
+
+### Configuration Examples
+
+**Gzip compression:**
+````
+RESTORE_COMMAND='gzip -dc %s/%%f > %%p'
+````
+
+**Zstandard compression:**
+````
+RESTORE_COMMAND='zstd -dc %s/%%f > %%p'
+````
+
+**Bzip2 compression:**
+````
+RESTORE_COMMAND='bzip2 -dc %s/%%f > %%p'
+````
+
+**LZ4 compression:**
+````
+RESTORE_COMMAND='lz4 -dc %s/%%f > %%p'
+````
+
+**Cloud storage (AWS S3):**
+````
+RESTORE_COMMAND='aws s3 cp s3://bucket/archive/%%f - | gzip -dc > %%p'
+````
+
+**Note:** If you don't specify a custom `RESTORE_COMMAND`, pg_rman will use the default: `cp <archive_path>/%f %p`
+
 How to build and install from source code
 -----------------------------------------
 Go to the top directory of pg_rman source tree and run the following commands:

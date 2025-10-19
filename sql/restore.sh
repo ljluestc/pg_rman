@@ -651,6 +651,54 @@ else
 fi
 echo ''
 
+echo '###### RESTORE COMMAND TEST-0021 ######'
+echo '###### custom restore command test ######'
+init_backup
+pgbench -p ${TEST_PGPORT} -d pgbench > /dev/null 2>&1
+psql --no-psqlrc -p ${TEST_PGPORT} -d pgbench -c "SELECT * FROM pgbench_branches;" > ${TEST_BASE}/TEST-0021-before.out
+pg_rman backup -B ${BACKUP_PATH} -b full -Z -p ${TEST_PGPORT} -d postgres --quiet;echo $?
+pg_rman validate -B ${BACKUP_PATH} --quiet
+pg_ctl stop -m immediate > /dev/null 2>&1
+# Test with custom restore command using gzip
+CUSTOM_RESTORE_CMD="gzip -dc ${ARCLOG_PATH}/%f > %p"
+pg_rman restore -B ${BACKUP_PATH} --restore-command="${CUSTOM_RESTORE_CMD}" --quiet;echo $?
+# Verify custom restore command was set correctly in pg_rman_recovery.conf
+if [ -f ${PGDATA_PATH}/pg_rman_recovery.conf ]; then
+	if grep -q "restore_command = '${CUSTOM_RESTORE_CMD}'" ${PGDATA_PATH}/pg_rman_recovery.conf; then
+		echo "OK: custom restore command was set correctly"
+	else
+		echo "NG: custom restore command was not set correctly"
+		cat ${PGDATA_PATH}/pg_rman_recovery.conf
+	fi
+else
+	echo "NG: pg_rman_recovery.conf was not created"
+fi
+echo ''
+
+echo '###### RESTORE COMMAND TEST-0022 ######'
+echo '###### default restore command test (without custom command) ######'
+init_backup
+pgbench -p ${TEST_PGPORT} -d pgbench > /dev/null 2>&1
+pg_rman backup -B ${BACKUP_PATH} -b full -Z -p ${TEST_PGPORT} -d postgres --quiet;echo $?
+pg_rman validate -B ${BACKUP_PATH} --quiet
+pg_ctl stop -m immediate > /dev/null 2>&1
+# Test without custom restore command (should use default)
+pg_rman restore -B ${BACKUP_PATH} --quiet;echo $?
+# Verify default restore command is used
+if [ -f ${PGDATA_PATH}/pg_rman_recovery.conf ]; then
+	if grep -q "restore_command = 'cp ${ARCLOG_PATH}/%f %p'" ${PGDATA_PATH}/pg_rman_recovery.conf; then
+		echo "OK: default restore command was set correctly"
+	else
+		echo "NG: default restore command was not set correctly"
+		cat ${PGDATA_PATH}/pg_rman_recovery.conf
+	fi
+else
+	echo "NG: pg_rman_recovery.conf was not created"
+fi
+start_postgres
+psql --no-psqlrc -p ${TEST_PGPORT} -d pgbench -c "SELECT * FROM pgbench_branches;" > ${TEST_BASE}/TEST-0022-after.out
+echo ''
+
 # clean up the temporal test data
 pg_ctl stop -m immediate > /dev/null 2>&1
 rm -fr ${PGDATA_PATH}

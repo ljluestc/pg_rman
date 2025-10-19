@@ -35,13 +35,15 @@ static void configure_recovery_options(const char *target_time,
 										 const char *target_inclusive,
 										 const char *target_action,
 										 TimeLineID target_tli,
-										 bool target_tli_latest);
+										 bool target_tli_latest,
+										 const char *restore_command);
 static void create_recovery_configuration_file(const char *target_time,
 										 const char *target_xid,
 										 const char *target_inclusive,
 										 const char *target_action,
 										 TimeLineID target_tli,
-										 bool target_tli_latest);
+										 bool target_tli_latest,
+										 const char *restore_command);
 static void create_recovery_signal(void);
 static void remove_include_directive_for_pg_rman(void);
 static void remove_standby_signal(void);
@@ -69,7 +71,8 @@ do_restore(const char *target_time,
 		   const char *target_inclusive,
 		   const char *target_tli_string,
 		   const char *target_action,
-		   bool is_hard_copy)
+		   bool is_hard_copy,
+		   const char *restore_command)
 {
 	int i;
 	int base_index;				/* index of base (full) backup */
@@ -396,7 +399,7 @@ base_backup_found:
 
 	/* configure recovery-related options */
 	configure_recovery_options(target_time, target_xid, target_inclusive,
-								 target_action, target_tli, target_tli_latest);
+								 target_action, target_tli, target_tli_latest, restore_command);
 
 	/* release catalog lock */
 	catalog_unlock();
@@ -759,7 +762,8 @@ configure_recovery_options(const char *target_time,
 										 const char *target_inclusive,
 										 const char *target_action,
 										 TimeLineID target_tli,
-										 bool target_tli_latest)
+										 bool target_tli_latest,
+										 const char *restore_command)
 {
 	/*
 	 * Check if postgresql.conf exists in the restored data directory
@@ -795,14 +799,14 @@ configure_recovery_options(const char *target_time,
 	 * configurations work as valid values.
 	 */
 	create_recovery_configuration_file(target_time, target_xid, target_inclusive,
-								 target_action, target_tli, target_tli_latest);
+								 target_action, target_tli, target_tli_latest, restore_command);
 	include_recovery_configuration();
 
 	/* Create recovery.signal file */
 	create_recovery_signal();
 
 	/*
-	 * Remove if standby.signal file exists because pg_rman doesn’t treat
+	 * Remove if standby.signal file exists because pg_rman doesn't treat
 	 * the backup as restoring on standby automatically now.
 	 */
 	remove_standby_signal();
@@ -863,13 +867,48 @@ remove_include_directive_for_pg_rman()
 	}
 }
 
+/*
+ * Validate custom restore command
+ * Checks for reasonable length and presence of required placeholders
+ */
+static void
+validate_restore_command(const char *command)
+{
+	size_t len;
+
+	if (!command || command[0] == '\0')
+		return;  /* NULL or empty is valid (use default) */
+
+	len = strlen(command);
+
+	/* Check maximum length */
+	if (len > 2048)
+		ereport(ERROR,
+				(errcode(ERROR_CORRUPTED),
+				 errmsg("RESTORE_COMMAND too long: %zu characters (max 2048)", len)));
+
+	/* Warn if PostgreSQL placeholders (%%f or %%p) are missing */
+	if (strstr(command, "%f") == NULL)
+		ereport(WARNING,
+				(errmsg("RESTORE_COMMAND does not contain %%f placeholder for WAL filename"),
+				 errhint("PostgreSQL's restore_command typically includes %%f for the file name. "
+						 "Use %%%%f in pg_rman.ini (double %% for escaping).")));
+
+	if (strstr(command, "%p") == NULL)
+		ereport(WARNING,
+				(errmsg("RESTORE_COMMAND does not contain %%p placeholder for target path"),
+				 errhint("PostgreSQL's restore_command typically includes %%p for the target path. "
+						 "Use %%%%p in pg_rman.ini (double %% for escaping).")));
+}
+
 static void
 create_recovery_configuration_file(const char *target_time,
 							 const char *target_xid,
 							 const char *target_inclusive,
 							 const char *target_action,
 							 TimeLineID target_tli,
-							 bool target_tli_latest)
+							 bool target_tli_latest,
+							 const char *restore_command)
 {
 	char path[MAXPGPATH];
 	FILE *fp;
@@ -890,8 +929,34 @@ create_recovery_configuration_file(const char *target_time,
 					(ERROR_SYSTEM,
 					 errmsg("could not create file \"%s\": %s", path, strerror(errno))));
 
+		/* Validate custom restore command before using it */
+		validate_restore_command(restore_command);
+
 		fprintf(fp, "%s %s\n", PG_RMAN_COMMENT, PROGRAM_VERSION);
-		fprintf(fp, "restore_command = 'cp %s/%%f %%p'\n", arclog_path);
+		/* Use custom restore_command if provided, otherwise use default cp command */
+		if (restore_command != NULL && restore_command[0] != '\0')
+		{
+			char expanded_command[2048];
+
+			/*
+			 * Check if the command contains %s placeholder for arclog_path substitution.
+			 * If it does, substitute it with arclog_path. Otherwise, use the command as-is.
+			 */
+			if (strstr(restore_command, "%s") != NULL)
+			{
+				/* Substitute %s with arclog_path */
+				snprintf(expanded_command, sizeof(expanded_command),
+						 restore_command, arclog_path);
+				fprintf(fp, "restore_command = '%s'\n", expanded_command);
+			}
+			else
+			{
+				/* Use command as-is (user provided full path) */
+				fprintf(fp, "restore_command = '%s'\n", restore_command);
+			}
+		}
+		else
+			fprintf(fp, "restore_command = 'cp %s/%%f %%p'\n", arclog_path);
 		if (target_time)
 			fprintf(fp, "recovery_target_time = '%s'\n", target_time);
 		if (target_xid)

@@ -267,7 +267,8 @@ extern int do_restore(const char *target_time,
 					  const char *target_inclusive,
 					  const char *target_tli_string,
 					  const char *target_action,
-					  bool is_hard_copy);
+					  bool is_hard_copy,
+					  const char *restore_command);
 
 /* in init.c */
 extern int do_init(void);

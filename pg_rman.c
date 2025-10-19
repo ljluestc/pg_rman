@@ -51,6 +51,7 @@ static char		   *target_inclusive;
 static char		   *target_tli_string;
 static char		   *target_action;
 static bool		is_hard_copy = false;
+static char		   *restore_command = NULL;
 
 /* delete configuration */
 static bool		force;
@@ -97,6 +98,7 @@ static pgut_option options[] =
 	{ 's', 10, "recovery-target-timeline"	, &target_tli_string, SOURCE_ENV },
 	{ 's', 11, "recovery-target-action"		, &target_action	, SOURCE_ENV },
 	{ 'b', 12, "hard-copy"	, &is_hard_copy		, SOURCE_ENV },
+	{ 's', 15, "restore-command"		, &restore_command	, SOURCE_ENV },
 	/* catalog options */
 	{ 'b', 'a', "show-all"		, &show_all },
 	{ 0 }
@@ -229,7 +231,7 @@ main(int argc, char *argv[])
 	}
 	else if (pg_strcasecmp(cmd, "restore") == 0)
 		return do_restore(target_time, target_xid,
-					target_inclusive, target_tli_string, target_action, is_hard_copy);
+					target_inclusive, target_tli_string, target_action, is_hard_copy, restore_command);
 	else if (pg_strcasecmp(cmd, "show") == 0)
 		return do_show(&range, show_detail, show_all);
 	else if (pg_strcasecmp(cmd, "validate") == 0)
@@ -296,6 +298,7 @@ pgut_help(bool details)
 	printf(_("  --recovery-target-timeline  recovering into a particular timeline\n"));
 	printf(_("  --recovery-target-action    action the server should take once the recovery target is reached\n"));
 	printf(_("  --hard-copy                 copying archivelog not symbolic link\n"));
+	printf(_("  --restore-command           custom restore command for archived WAL (e.g., 'gunzip -c %%p > %%f')\n"));
 	printf(_("\nCatalog options:\n"));
 	printf(_("  -a, --show-all            show deleted backup too\n"));
 	printf(_("\nDelete options:\n"));
